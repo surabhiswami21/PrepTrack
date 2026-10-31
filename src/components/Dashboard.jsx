@@ -4,6 +4,38 @@ import DsaChart from "../components/DsaChart";
 import { Link } from "react-router-dom";
 
 function Dashboard() {
+        const storedUser = localStorage.getItem("user");
+    let currentUser = {};
+
+    try {
+        currentUser = storedUser ? JSON.parse(storedUser) : {};
+    } catch (error) {
+        console.log("User data error:", error);
+    }
+
+    const displayName = (
+        currentUser.name ||
+        currentUser.email?.split("@")[0] ||
+        "User"
+    )
+        .replace(/[._-]/g, " ")
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+
+    const now = new Date();
+
+    const greeting =
+        now.getHours() < 12
+            ? "Good morning"
+            : now.getHours() < 17
+                ? "Good afternoon"
+                : "Good evening";
+
+    const formattedDate = now.toLocaleDateString("en-IN", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+    });
 
     const [easy, setEasy] = useState(0);
     const [medium, setMedium] = useState(0);
@@ -357,16 +389,14 @@ function Dashboard() {
                         YOUR PREPARATION HQ
                     </span>
 
-                    <h1>
-                        Good morning, Surabhi <span>✦</span>
-                    </h1>
-
+                   <h1>
+    {greeting}, {displayName} <span>✦</span>
+</h1>
                 </div>
 
-                <div className="dashboard-date">
-                    Thursday, 27 August 2026
-                </div>
-
+               <div className="dashboard-date">
+    {formattedDate}
+</div>
             </div>
 
 
