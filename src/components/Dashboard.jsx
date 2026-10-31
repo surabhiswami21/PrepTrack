@@ -626,27 +626,6 @@ function Dashboard() {
 
                 </div>
 
-
-                <div className="card">
-
-                    <h2>
-                        Bookmarks
-                    </h2>
-
-                    <p>
-
-                        {
-                            JSON.parse(
-                                localStorage.getItem(
-                                    "bookmarks"
-                                ) || "[]"
-                            ).length
-                        }
-
-                    </p>
-
-                </div>
-
             </div>
 
 
@@ -700,23 +679,6 @@ function Dashboard() {
 
                         <p>
                             Company-wise PYQs
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/bookmarks">
-
-                    <div className="card">
-
-                        <h2>
-                            Bookmarks ⭐
-                        </h2>
-
-                        <p>
-                            Saved Questions
                         </p>
 
                     </div>

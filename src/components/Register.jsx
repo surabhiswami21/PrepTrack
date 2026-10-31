@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { registerUser } from "../services/authService";
+import { Link } from "react-router-dom";
 
 function Register() {
 
@@ -85,6 +86,10 @@ function Register() {
                 </button>
 
             </form>
+            <p>
+    Already have an account?{" "}
+    <Link to="/login">Login</Link>
+</p>
 
         </div>
     );

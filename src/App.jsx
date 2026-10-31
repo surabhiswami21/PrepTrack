@@ -10,7 +10,6 @@ import CompanyExplorer from "./components/CompanyExplorer";
 import CompanyDetails from "./components/CompanyDetails";
 import InterviewHub from "./components/InterviewHub";
 import CodingHub from "./components/CodingHub";
-import Bookmarks from "./components/Bookmarks";
 import ResumePrep from "./components/ResumePrep";
 import HrHub from "./components/HrHub";
 import AptitudeHub from "./components/AptitudeHub";
@@ -109,12 +108,7 @@ function App() {
                                 }
                             />
 
-                            <Route
-                                path="/bookmarks"
-                                element={
-                                    <Bookmarks />
-                                }
-                            />
+            
 
                             <Route
                                 path="/resume-prep"

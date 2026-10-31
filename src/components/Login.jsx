@@ -27,11 +27,7 @@ function Login() {
 
             const response = await loginUser(formData);
 
-            // JWT token save
-            localStorage.setItem(
-                "jwtToken",
-                response.data.token
-            );
+        
 
             // User information save
             localStorage.setItem(
@@ -92,6 +88,15 @@ function Login() {
                 </button>
 
             </form>
+            <p>
+    Don't have an account?{" "}
+    <button
+        type="button"
+        onClick={() => navigate("/register")}
+    >
+        Register
+    </button>
+</p>
 
         </div>
     );

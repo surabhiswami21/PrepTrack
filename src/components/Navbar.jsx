@@ -329,19 +329,6 @@ function Navbar() {
                     </Link>
 
 
-                    <Link
-                        className={
-                            isActive("/bookmarks")
-                                ? "nav-item active"
-                                : "nav-item"
-                        }
-                        to="/bookmarks"
-                        onClick={closeMenu}
-                    >
-                        <span>☆</span>
-                        Bookmarks
-                    </Link>
-
 
                     <Link
                         className={
