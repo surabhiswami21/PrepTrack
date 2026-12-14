@@ -1,14 +1,12 @@
 function Footer() {
-
     return (
-
         <footer className="footer">
-            <span>PrepTrack</span>
-            <span>Built for focused placement preparation</span>
-            <span>© 2026 Surabhi Swami</span>
-
-</footer>
-
+            <span>
+                <strong>PrepTrack</strong> · Placement Preparation Workspace
+            </span>
+            <span>Synced with Spring Boot &amp; MySQL</span>
+            <span>© 2026 PrepTrack</span>
+        </footer>
     );
 }
 

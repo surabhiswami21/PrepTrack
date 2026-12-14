@@ -1,1491 +1,860 @@
-import { useEffect, useState } from "react";
-import api from "../services/api";
-import DsaChart from "../components/DsaChart";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import api, { getApiErrorMessage } from "../services/api";
+import { getStoredUser } from "../services/authService";
+import { PreparationReportChart } from "./DsaChart";
+
+const AVATAR_COLORS = ["#725df7", "#f97352", "#0ea5e9", "#10b981", "#f59e0b", "#6366f1"];
 
 function Dashboard() {
-        const storedUser = localStorage.getItem("user");
-    let currentUser = {};
+    const storedUser = getStoredUser();
 
-    try {
-        currentUser = storedUser ? JSON.parse(storedUser) : {};
-    } catch (error) {
-        console.log("User data error:", error);
-    }
+    const [summary, setSummary] = useState(null);
+    const [progressList, setProgressList] = useState([]);
+    const [sqlList, setSqlList] = useState([]);
+    const [revisionList, setRevisionList] = useState([]);
 
-    const displayName = (
-        currentUser.name ||
-        currentUser.email?.split("@")[0] ||
-        "User"
-    )
-        .replace(/[._-]/g, " ")
-        .replace(/\b\w/g, (char) => char.toUpperCase());
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState("");
+    const [notice, setNotice] = useState("");
 
-    const now = new Date();
-
-    const greeting =
-        now.getHours() < 12
-            ? "Good morning"
-            : now.getHours() < 17
-                ? "Good afternoon"
-                : "Good evening";
-
-    const formattedDate = now.toLocaleDateString("en-IN", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric"
+    // UI controls
+    const [activityTab, setActivityTab] = useState("ALL");
+    const [logFilter, setLogFilter] = useState("ALL");
+    const [search, setSearch] = useState("");
+    const [showCustomize, setShowCustomize] = useState(false);
+    const [visibleSections, setVisibleSections] = useState({
+        overview: true,
+        report: true,
+        companies: true,
+        activities: true,
+        logs: true,
     });
 
+    // Quick Add / Edit Modal
+    const [modalOpen, setModalOpen] = useState(false);
+    const [modalTab, setModalTab] = useState("DSA");
+    const [saving, setSaving] = useState(false);
+
+    // DSA form
     const [easy, setEasy] = useState(0);
     const [medium, setMedium] = useState(0);
     const [hard, setHard] = useState(0);
-    const [progressList, setProgressList] = useState([]);
-    const [editId, setEditId] = useState(null);
+    const [editDsaId, setEditDsaId] = useState(null);
 
+    // SQL form
+    const [sqlTopic, setSqlTopic] = useState("");
     const [sqlCount, setSqlCount] = useState(0);
-    const [topic, setTopic] = useState("");
-    const [streak, setStreak] = useState(0);
-    const [revisionList, setRevisionList] = useState([]);
 
-    const [search, setSearch] = useState("");
-    const [darkMode, setDarkMode] = useState(false);
+    // Revision form
+    const [revSubject, setRevSubject] = useState("");
+    const [revTopic, setRevTopic] = useState("");
 
-    const [sqlList, setSqlList] = useState([]);
+    // Task form
+    const [taskText, setTaskText] = useState("");
 
-    const companyProgress = [
-        {
-            company: "TCS",
-            companyRead: true,
-            interviewDone: false,
-            codingDone: false
-        },
-        {
-            company: "Infosys",
-            companyRead: false,
-            interviewDone: false,
-            codingDone: false
-        },
-        {
-            company: "Wipro",
-            companyRead: false,
-            interviewDone: false,
-            codingDone: false
+    const searchInputRef = useRef(null);
+
+    const loadDashboard = useCallback(async () => {
+        setLoading(true);
+        setError("");
+        try {
+            const [summaryRes, dsaRes, sqlRes, revRes] = await Promise.all([
+                api.get("/api/dashboard/summary"),
+                api.get("/api/dsa/progress"),
+                api.get("/api/sql/all"),
+                api.get("/api/revision/all"),
+            ]);
+            setSummary(summaryRes.data);
+            setProgressList(dsaRes.data || []);
+            setSqlList(sqlRes.data || []);
+            setRevisionList(revRes.data || []);
+        } catch (err) {
+            setError(getApiErrorMessage(err, "Unable to load dashboard data."));
+        } finally {
+            setLoading(false);
         }
-    ];
+    }, []);
 
-    // =========================
-    // DSA SAVE / UPDATE
-    // =========================
+    useEffect(() => {
+        void Promise.resolve().then(loadDashboard);
+    }, [loadDashboard]);
 
-    const saveProgress = async () => {
+    const displayName = useMemo(() => {
+        const name = summary?.user?.name || storedUser?.name || storedUser?.email?.split("@")[0] || "Student";
+        return name
+            .replace(/[._-]/g, " ")
+            .replace(/\b\w/g, (c) => c.toUpperCase());
+    }, [summary, storedUser]);
+
+    // Derived metrics (falls back cleanly to fetched lists)
+    const totalEasy = summary?.easy ?? progressList.reduce((s, i) => s + (i.easy || 0), 0);
+    const totalMedium = summary?.medium ?? progressList.reduce((s, i) => s + (i.medium || 0), 0);
+    const totalHard = summary?.hard ?? progressList.reduce((s, i) => s + (i.hard || 0), 0);
+    const totalDsa = summary?.totalDsa ?? totalEasy + totalMedium + totalHard;
+    const totalSql = summary?.totalSql ?? sqlList.reduce((s, i) => s + (i.queryCount || 0), 0);
+    const totalRevisions = summary?.totalRevisions ?? revisionList.length;
+    const streak = summary?.streak ?? 0;
+    const tasksTotal = summary?.tasksTotal ?? 0;
+    const tasksCompleted = summary?.tasksCompleted ?? 0;
+    const taskPct = tasksTotal > 0 ? Math.round((tasksCompleted / tasksTotal) * 100) : 0;
+    const readinessScore = summary?.readinessScore ?? Math.min(100, Math.floor(totalDsa * 0.3 + totalSql * 0.5 + totalRevisions * 2));
+
+    const trend = useMemo(() => summary?.trend || [], [summary]);
+    const companies = useMemo(() => summary?.companies || [], [summary]);
+    const activities = useMemo(() => summary?.activities || [], [summary]);
+
+    const filteredActivities = useMemo(() => {
+        if (activityTab === "DSA_SQL") {
+            return activities.filter((a) => a.type === "DSA" || a.type === "SQL" || a.type === "REVISION");
+        }
+        if (activityTab === "TASKS_CONTESTS") {
+            return activities.filter((a) => a.type === "TASK" || a.type === "CONTEST");
+        }
+        return activities;
+    }, [activities, activityTab]);
+
+    // Unified Preparation Log rows
+    const unifiedLogs = useMemo(() => {
+        const rows = [
+            ...progressList.map((d) => ({
+                uid: `dsa-${d.id}`,
+                id: d.id,
+                category: "DSA",
+                title: `DSA Session (${d.easy}E · ${d.medium}M · ${d.hard}H)`,
+                date: d.createdDate || "Today",
+                count: (d.easy || 0) + (d.medium || 0) + (d.hard || 0),
+                unit: "Problems",
+                status: (d.hard || 0) > 0 ? "Hard Included" : "Completed",
+                raw: d,
+            })),
+            ...sqlList.map((s) => ({
+                uid: `sql-${s.id}`,
+                id: s.id,
+                category: "SQL",
+                title: s.topic || "SQL Practice",
+                date: s.createdDate || "Recent",
+                count: s.queryCount || 0,
+                unit: "Queries",
+                status: "Completed",
+                raw: s,
+            })),
+            ...revisionList.map((r) => ({
+                uid: `rev-${r.id}`,
+                id: r.id,
+                category: "REVISION",
+                title: `${r.subject || "Subject"} — ${r.topic || "Topic"}`,
+                date: r.createdDate || "Recent",
+                count: 1,
+                unit: "Topic",
+                status: "Revised",
+                raw: r,
+            })),
+        ].reverse();
+
+        return rows.filter((row) => {
+            if (logFilter !== "ALL" && row.category !== logFilter) return false;
+            if (search.trim()) {
+                const q = search.toLowerCase();
+                return row.title.toLowerCase().includes(q) || row.category.toLowerCase().includes(q);
+            }
+            return true;
+        });
+    }, [progressList, sqlList, revisionList, logFilter, search]);
+
+    // Mini pill bar heights
+    const dsaMiniBars = useMemo(() => {
+        const vals = trend.length ? trend.map((t) => t.dsa) : [2, 4, 3, 6, 5, 7, 4];
+        const max = Math.max(1, ...vals);
+        return vals.map((v) => Math.max(20, Math.round((v / max) * 100)));
+    }, [trend]);
+
+    const sqlMiniBars = useMemo(() => {
+        const vals = trend.length ? trend.map((t) => t.sql + t.revisions) : [1, 3, 2, 5, 3, 4, 2];
+        const max = Math.max(1, ...vals);
+        return vals.map((v) => Math.max(20, Math.round((v / max) * 100)));
+    }, [trend]);
+
+    const openQuickAdd = (tab = "DSA") => {
+        setEditDsaId(null);
+        setEasy(0);
+        setMedium(0);
+        setHard(0);
+        setSqlTopic("");
+        setSqlCount(0);
+        setRevSubject("");
+        setRevTopic("");
+        setTaskText("");
+        setModalTab(tab);
+        setModalOpen(true);
+    };
+
+    const handleEditDsa = (item) => {
+        setEditDsaId(item.id);
+        setEasy(item.easy);
+        setMedium(item.medium);
+        setHard(item.hard);
+        setModalTab("DSA");
+        setModalOpen(true);
+    };
+
+    const handleModalSubmit = async (e) => {
+        e.preventDefault();
+        setError("");
+        setNotice("");
+        setSaving(true);
 
         try {
-
-            if (editId) {
-
-                await api.put(
-                    `/api/dsa/update/${editId}`,
-                    {
-                        easy: Number(easy),
-                        medium: Number(medium),
-                        hard: Number(hard)
-                    }
-                );
-
-            } else {
-
-                await api.post(
-                    "/api/dsa/save",
-                    {
-                        easy: Number(easy),
-                        medium: Number(medium),
-                        hard: Number(hard)
-                    }
-                );
+            if (modalTab === "DSA") {
+                const eVal = Math.max(0, Number(easy) || 0);
+                const mVal = Math.max(0, Number(medium) || 0);
+                const hVal = Math.max(0, Number(hard) || 0);
+                if (eVal + mVal + hVal === 0) {
+                    setError("Please enter at least 1 solved DSA question.");
+                    setSaving(false);
+                    return;
+                }
+                if (editDsaId) {
+                    await api.put(`/api/dsa/update/${editDsaId}`, { easy: eVal, medium: mVal, hard: hVal });
+                    setNotice("DSA progress updated.");
+                } else {
+                    await api.post("/api/dsa/save", { easy: eVal, medium: mVal, hard: hVal });
+                    setNotice("DSA progress saved.");
+                }
+            } else if (modalTab === "SQL") {
+                if (!sqlTopic.trim() || Number(sqlCount) <= 0) {
+                    setError("Enter a SQL topic and a query count greater than 0.");
+                    setSaving(false);
+                    return;
+                }
+                await api.post("/api/sql/save", { topic: sqlTopic.trim(), queryCount: Number(sqlCount) });
+                setNotice("SQL practice logged.");
+            } else if (modalTab === "REVISION") {
+                if (!revSubject.trim() || !revTopic.trim()) {
+                    setError("Enter both subject and topic for revision.");
+                    setSaving(false);
+                    return;
+                }
+                await api.post("/api/revision/save", { subject: revSubject.trim(), topic: revTopic.trim() });
+                setNotice("Revision saved.");
+            } else if (modalTab === "TASK") {
+                if (!taskText.trim()) {
+                    setError("Enter a task description.");
+                    setSaving(false);
+                    return;
+                }
+                await api.post("/api/tasks/save", { text: taskText.trim(), done: false });
+                setNotice("Task added to Daily Planner.");
             }
 
-            const response = await api.get(
-                "/api/dsa/progress"
-            );
-
-            setProgressList(response.data);
-
-            setEasy(0);
-            setMedium(0);
-            setHard(0);
-            setEditId(null);
-
-            alert("Saved Successfully");
-
-        } catch (error) {
-
-            console.log(error);
-
+            setModalOpen(false);
+            setEditDsaId(null);
+            await loadDashboard();
+        } catch (err) {
+            setError(getApiErrorMessage(err, "Failed to save entry."));
+        } finally {
+            setSaving(false);
         }
     };
 
-    // =========================
-    // DELETE DSA PROGRESS
-    // =========================
-
-    const deleteProgress = async (id) => {
-
+    const handleDeleteLog = async (row) => {
+        setError("");
+        setNotice("");
         try {
-
-            await api.delete(
-                `/api/dsa/delete/${id}`
-            );
-
-            const response = await api.get(
-                "/api/dsa/progress"
-            );
-
-            setProgressList(response.data);
-
-        } catch (error) {
-
-            console.log(error);
-
+            if (row.category === "DSA") {
+                await api.delete(`/api/dsa/delete/${row.id}`);
+            } else if (row.category === "SQL") {
+                await api.delete(`/api/sql/delete/${row.id}`);
+            } else if (row.category === "REVISION") {
+                await api.delete(`/api/revision/delete/${row.id}`);
+            }
+            setNotice(`${row.category} entry removed.`);
+            await loadDashboard();
+        } catch (err) {
+            setError(getApiErrorMessage(err, "Unable to delete entry."));
         }
     };
 
-    // =========================
-    // SAVE SQL PROGRESS
-    // =========================
-
-    const saveSqlProgress = async () => {
-
-        try {
-
-            await api.post(
-                "/api/sql/save",
-                {
-                    topic,
-                    queryCount: Number(sqlCount)
-                }
-            );
-
-            const response = await api.get(
-                "/api/sql/all"
-            );
-
-            setSqlList(response.data);
-            setSqlCount(0);
-            setTopic("");
-
-        } catch (error) {
-
-            console.log(error);
-
-        }
-    };
-
-    // =========================
-    // DELETE SQL PROGRESS
-    // =========================
-
-    const deleteSqlProgress = async (id) => {
-
-        try {
-
-            await api.delete(
-                `/api/sql/delete/${id}`
-            );
-
-            const response = await api.get(
-                "/api/sql/all"
-            );
-
-            setSqlList(response.data);
-
-        } catch (error) {
-
-            console.log(error);
-
-        }
-    };
-
-    // =========================
-    // LOAD DSA PROGRESS
-    // =========================
-
-    useEffect(() => {
-
-        api.get("/api/dsa/progress")
-            .then((res) => {
-
-                setProgressList(res.data);
-
-            })
-            .catch((err) => {
-
-                console.log(err);
-
-            });
-
-    }, []);
-
-    // =========================
-    // LOAD SQL
-    // =========================
-
-    useEffect(() => {
-
-        api.get("/api/sql/all")
-            .then((res) => {
-
-                setSqlList(res.data);
-
-            })
-            .catch((err) => {
-
-                console.log(err);
-
-            });
-
-    }, []);
-
-    // =========================
-    // LOAD DSA STREAK
-    // =========================
-
-    useEffect(() => {
-
-        api.get("/api/dsa/streak")
-            .then((res) => {
-
-                setStreak(res.data);
-
-            })
-            .catch((err) => {
-
-                console.log(err);
-
-            });
-
-    }, []);
-
-    // =========================
-    // LOAD REVISION
-    // =========================
-
-    useEffect(() => {
-
-        api.get("/api/revision/all")
-            .then((res) => {
-
-                setRevisionList(res.data);
-
-            })
-            .catch((err) => {
-
-                console.log(err);
-
-            });
-
-    }, []);
-
-    // =========================
-    // CALCULATIONS
-    // =========================
-
-    const totalEasy = progressList.reduce(
-        (sum, item) => sum + item.easy,
-        0
-    );
-
-    const totalMedium = progressList.reduce(
-        (sum, item) => sum + item.medium,
-        0
-    );
-
-    const totalHard = progressList.reduce(
-        (sum, item) => sum + item.hard,
-        0
-    );
-
-    const totalSqlQueries = sqlList.reduce(
-        (sum, item) => sum + item.queryCount,
-        0
-    );
-
-    const totalSolved =
-        totalEasy + totalMedium + totalHard;
-
-    const totalRevisions =
-        revisionList.length;
-
-    const readinessScore = Math.min(
-        100,
-        Math.floor(
-            totalSolved * 0.3 +
-            totalSqlQueries * 0.5 +
-            totalRevisions * 2
-        )
-    );
-
-    // =========================
-    // ACHIEVEMENTS
-    // =========================
-
-    const achievements = [];
-
-    if (totalSolved >= 50) {
-
-        achievements.push(
-            "🥉 Solved 50 DSA Questions"
-        );
-
-    }
-
-    if (totalSolved >= 100) {
-
-        achievements.push(
-            "🥈 Solved 100 DSA Questions"
-        );
-
-    }
-
-    if (totalSqlQueries >= 50) {
-
-        achievements.push(
-            "🏅 Completed 50 SQL Queries"
-        );
-
-    }
-
-    if (streak >= 7) {
-
-        achievements.push(
-            "🔥 7 Day Streak"
-        );
-
-    }
-
-    // =========================
-    // UI
-    // =========================
+    // SVG donut stroke calculation
+    const donutRadius = 26;
+    const donutCirc = 2 * Math.PI * donutRadius;
+    const donutOffset = donutCirc - (taskPct / 100) * donutCirc;
 
     return (
-
-        <div
-            className={
-                darkMode
-                    ? "dashboard dark"
-                    : "dashboard"
-            }
-        >
-
-            {/* =========================
-                DASHBOARD HEADING
-            ========================= */}
-
-            <div className="dashboard-heading">
-
-                <div>
-
-                    <span className="eyebrow">
-                        YOUR PREPARATION HQ
-                    </span>
-
-                   <h1>
-    {greeting}, {displayName} <span>✦</span>
-</h1>
+        <div className="page-shell">
+            {/* TOPBAR */}
+            <header className="topbar">
+                <div className="topbar-title">
+                    <h1>Hi, {displayName}</h1>
+                    <p>Welcome back to PrepTrack 👋 · Placement Readiness: {readinessScore}%</p>
                 </div>
 
-               <div className="dashboard-date">
-    {formattedDate}
-</div>
-            </div>
+                <div className="topbar-actions">
+                    <button
+                        type="button"
+                        className="circle-action-btn"
+                        title="Search logs"
+                        aria-label="Search logs"
+                        onClick={() => searchInputRef.current?.focus()}
+                    >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <circle cx="11" cy="11" r="8" />
+                            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                        </svg>
+                    </button>
 
+                    <button
+                        type="button"
+                        className="circle-action-btn"
+                        title="Refresh data"
+                        aria-label="Refresh data"
+                        onClick={loadDashboard}
+                    >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="23 4 23 10 17 10" />
+                            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                        </svg>
+                    </button>
 
-            {/* =========================
-                HERO SECTION
-            ========================= */}
+                    <button
+                        type="button"
+                        className="btn-outline"
+                        onClick={() => setShowCustomize((prev) => !prev)}
+                    >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                            <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                            <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                            <line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" />
+                        </svg>
+                        Customize
+                    </button>
 
-            <div className="hero-section">
-
-                <div className="hero-copy">
-
-                    <span className="hero-eyebrow">
-                        PLACEMENT READINESS
-                    </span>
-
-                    <h1>
-                        Build momentum.
-                        <br />
-                        Own your next interview.
-                    </h1>
-
-                    <p>
-                        One focused workspace for DSA, SQL,
-                        revision, applications, and the habits
-                        that get you interview-ready.
-                    </p>
-
+                    <button type="button" className="btn-primary" onClick={() => openQuickAdd("DSA")}>
+                        + Add New
+                    </button>
                 </div>
+            </header>
 
-                <div className="hero-score">
-
-                    <span>
-                        Current score
-                    </span>
-
-                    <strong>
-                        {readinessScore}%
-                    </strong>
-
-                    <small>
-                        <i /> {streak} day streak
-                    </small>
-
+            {showCustomize && (
+                <div className="saas-card" style={{ marginBottom: "18px", padding: "14px 18px" }}>
+                    <div className="table-toolbar" style={{ marginBottom: 0 }}>
+                        <strong style={{ fontSize: "13px" }}>Visible Dashboard Widgets</strong>
+                        <div className="filter-pills">
+                            {Object.entries({
+                                overview: "Overview KPIs",
+                                report: "Preparation Report",
+                                companies: "Target Companies",
+                                activities: "Recent Activities",
+                                logs: "Preparation Log",
+                            }).map(([key, label]) => (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    className={`filter-pill ${visibleSections[key] ? "active" : ""}`}
+                                    onClick={() => setVisibleSections((prev) => ({ ...prev, [key]: !prev[key] }))}
+                                >
+                                    {visibleSections[key] ? "✓ " : ""}{label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
                 </div>
+            )}
 
-            </div>
-
-
-            {/* =========================
-                TOOLBAR
-            ========================= */}
-
-            <div className="dashboard-toolbar">
-
-                <label className="search-field">
-
-                    <span>⌕</span>
-
-                    <input
-                        type="text"
-                        placeholder="Search your preparation..."
-                        value={search}
-                        onChange={(e) =>
-                            setSearch(e.target.value)
-                        }
-                    />
-
-                </label>
-
-                <button
-                    className="mode-button"
-                    onClick={() =>
-                        setDarkMode(!darkMode)
-                    }
-                >
-
-                    {
-                        darkMode
-                            ? "☀ Light mode"
-                            : "◐ Focus mode"
-                    }
-
-                </button>
-
-            </div>
-
-
-            {/* =========================
-                OVERVIEW
-            ========================= */}
-
-            <h2 className="section-title">
-                📊 Overview
-            </h2>
-
-            <div className="card-container overview-grid">
-
-                <div className="card">
-
-                    <h2>
-                        DSA Tracker
-                    </h2>
-
-                    <p>
-                        Solved Questions: {totalSolved}
-                    </p>
-
+            {error && (
+                <div className="alert-banner error" role="alert">
+                    <span>{error}</span>
+                    <button type="button" className="btn-sm btn-outline" onClick={loadDashboard}>Retry</button>
                 </div>
+            )}
 
-
-                <div className="card">
-
-                    <h2>
-                        SQL Practice
-                    </h2>
-
-                    <p>
-                        Completed Queries: {totalSqlQueries}
-                    </p>
-
+            {notice && (
+                <div className="alert-banner success" role="status">
+                    <span>{notice}</span>
+                    <button type="button" className="icon-btn-subtle" onClick={() => setNotice("")}>✕</button>
                 </div>
-
-
-                <Link to="/revision">
-
-                    <div className="card">
-
-                        <h2>
-                            Revision Tracker
-                        </h2>
-
-                        <p>
-                            Topics Revised: {totalRevisions}
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/jobs">
-
-                    <div className="card">
-
-                        <h2>
-                            Job Tracker 💼
-                        </h2>
-
-                        <p>
-                            Applications Status
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <div className="card">
-
-                    <h2>
-                        Streak 🔥
-                    </h2>
-
-                    <p>
-                        {streak} Days
-                    </p>
-
-                </div>
-
-
-                <div className="card placement-card">
-
-                    <h2>
-                        Placement Ready 🎯
-                    </h2>
-
-                    <h1>
-                        {readinessScore}%
-                    </h1>
-
-                    <p>
-
-                        {
-                            readinessScore >= 80
-                                ? "Ready for Placements 🚀"
-                                : readinessScore >= 50
-                                    ? "Almost Ready 📈"
-                                    : "Keep Practicing 💪"
-                        }
-
-                    </p>
-
-                    <progress
-                        value={readinessScore}
-                        max="100"
-                    />
-
-                </div>
-
-            </div>
-
-
-            {/* =========================
-                PLACEMENT TOOLS
-            ========================= */}
-
-            <h2 className="section-title">
-                🎯 Placement Tools
-            </h2>
-
-
-            {/* =========================
-                QUICK STATS
-            ========================= */}
-
-            <h2 className="section-title">
-                ⚡ Quick Stats
-            </h2>
-
-            <div className="card-container quick-stats-grid">
-
-                <div className="card">
-
-                    <h2>
-                        Total DSA
-                    </h2>
-
-                    <p>
-                        {totalSolved}
-                    </p>
-
-                </div>
-
-
-                <div className="card">
-
-                    <h2>
-                        Total SQL
-                    </h2>
-
-                    <p>
-                        {totalSqlQueries}
-                    </p>
-
-                </div>
-
-
-                <div className="card">
-
-                    <h2>
-                        Total Revision
-                    </h2>
-
-                    <p>
-                        {totalRevisions}
-                    </p>
-
-                </div>
-
-            </div>
-
-
-            {/* =========================
-                ALL PLACEMENT TOOLS
-            ========================= */}
-
-            <div className="card-container">
-
-                <Link to="/companies">
-
-                    <div className="card">
-
-                        <h2>
-                            🏢 Company Explorer
-                        </h2>
-
-                        <p>
-                            Last Minute Interview Guide
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/interviews">
-
-                    <div className="card">
-
-                        <h2>
-                            Interview Hub 🎯
-                        </h2>
-
-                        <p>
-                            Company-wise Questions
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/coding">
-
-                    <div className="card">
-
-                        <h2>
-                            Coding Questions 💻
-                        </h2>
-
-                        <p>
-                            Company-wise PYQs
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/resume-prep">
-
-                    <div className="card">
-
-                        <h2>
-                            Resume Prep 📄
-                        </h2>
-
-                        <p>
-                            Project Questions
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/hr">
-
-                    <div className="card">
-
-                        <h2>
-                            HR Hub 🎤
-                        </h2>
-
-                        <p>
-                            HR Interview Questions
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/aptitude">
-
-                    <div className="card">
-
-                        <h2>
-                            Aptitude Hub 🧠
-                        </h2>
-
-                        <p>
-                            Quant + Reasoning + Verbal
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/mock-interview">
-
-                    <div className="card">
-
-                        <h2>
-                            Mock Interview 🎙️
-                        </h2>
-
-                        <p>
-                            Random Interview Questions
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/notes">
-
-                    <div className="card">
-
-                        <h2>
-                            Notes Hub 📚
-                        </h2>
-
-                        <p>
-                            Quick Revision Notes
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/roadmap">
-
-                    <div className="card">
-
-                        <h2>
-                            Roadmap 🗺️
-                        </h2>
-
-                        <p>
-                            Placement Preparation Path
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/stats">
-
-                    <div className="card">
-
-                        <h2>
-                            Statistics 📈
-                        </h2>
-
-                        <p>
-                            Overall Progress
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/roadmap">
-
-                    <div className="card">
-
-                        <h2>
-                            🗺 Company Roadmaps
-                        </h2>
-
-                        <p>
-                            Step-by-Step Placement Plan
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/planner">
-
-                    <div className="card">
-
-                        <h2>
-                            🗓 Daily Planner
-                        </h2>
-
-                        <p>
-                            Plan Today's Study
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/eligibility">
-
-                    <div className="card">
-
-                        <h2>
-                            🎯 Eligibility Checker
-                        </h2>
-
-                        <p>
-                            Check Company Eligibility
-                        </p>
-
-                    </div>
-
-                </Link>
-
-
-                <Link to="/contest">
-
-                    <div className="card">
-
-                        <h2>
-                            🏆 Contest Tracker
-                        </h2>
-
-                        <p>
-                            Track Coding Contests
-                        </p>
-
-                    </div>
-
-                </Link>
-
-            </div>
-
-
-            {/* =========================
-                DSA CHART
-            ========================= */}
-
-            <div className="chart-card">
-
-                <h2>
-                    DSA Analytics
-                </h2>
-
-                <DsaChart
-                    easy={totalEasy}
-                    medium={totalMedium}
-                    hard={totalHard}
-                />
-
-            </div>
-
-
-            {/* =========================
-                WEEKLY PROGRESS
-            ========================= */}
-
-            <div className="history-card">
-
-                <h2>
-                    📈 Weekly Progress
-                </h2>
-
-                <table>
-
-                    <thead>
-
-                        <tr>
-
-                            <th>
-                                Week
-                            </th>
-
-                            <th>
-                                DSA
-                            </th>
-
-                            <th>
-                                SQL
-                            </th>
-
-                            <th>
-                                Revision
-                            </th>
-
-                        </tr>
-
-                    </thead>
-
-                    <tbody>
-
-                        <tr>
-
-                            <td>
-                                Week 1
-                            </td>
-
-                            <td>
-                                35
-                            </td>
-
-                            <td>
-                                18
-                            </td>
-
-                            <td>
-                                12
-                            </td>
-
-                        </tr>
-
-
-                        <tr>
-
-                            <td>
-                                Week 2
-                            </td>
-
-                            <td>
-                                52
-                            </td>
-
-                            <td>
-                                31
-                            </td>
-
-                            <td>
-                                20
-                            </td>
-
-                        </tr>
-
-                    </tbody>
-
-                </table>
-
-            </div>
-
-
-            {/* =========================
-                DSA DIFFICULTY STATS
-            ========================= */}
-
-            <div className="card-container">
-
-                <div className="card">
-
-                    <h2>
-                        Easy 🟢
-                    </h2>
-
-                    <p>
-                        {totalEasy}
-                    </p>
-
-                </div>
-
-
-                <div className="card">
-
-                    <h2>
-                        Medium 🟡
-                    </h2>
-
-                    <p>
-                        {totalMedium}
-                    </p>
-
-                </div>
-
-
-                <div className="card">
-
-                    <h2>
-                        Hard 🔴
-                    </h2>
-
-                    <p>
-                        {totalHard}
-                    </p>
-
-                </div>
-
-            </div>
-
-
-            {/* =========================
-                ADD DSA PROGRESS
-            ========================= */}
-
-            <div className="history-card">
-
-                <h2>
-                    Add DSA Progress
-                </h2>
-
-
-                <input
-                    type="number"
-                    placeholder="Easy"
-                    value={easy}
-                    onChange={(e) =>
-                        setEasy(e.target.value)
-                    }
-                />
-
-                <br />
-                <br />
-
-
-                <input
-                    type="number"
-                    placeholder="Medium"
-                    value={medium}
-                    onChange={(e) =>
-                        setMedium(e.target.value)
-                    }
-                />
-
-                <br />
-                <br />
-
-
-                <input
-                    type="number"
-                    placeholder="Hard"
-                    value={hard}
-                    onChange={(e) =>
-                        setHard(e.target.value)
-                    }
-                />
-
-                <br />
-                <br />
-
-
-                <button onClick={saveProgress}>
-                    Save Progress
-                </button>
-
-            </div>
-
-
-            {/* =========================
-                ACHIEVEMENTS
-            ========================= */}
-
-            <div className="history-card">
-
-                <h2>
-                    🏆 Achievements
-                </h2>
-
-                {
-                    achievements.length === 0
-                        ? (
-
-                            <p>
-                                No achievements unlocked yet.
-                            </p>
-
-                        )
-                        : (
-
-                            <ul>
-
-                                {
-                                    achievements.map(
-                                        (item, index) => (
-
-                                            <li key={index}>
-                                                {item}
-                                            </li>
-
-                                        )
-                                    )
-                                }
-
-                            </ul>
-
-                        )
-                }
-
-            </div>
-
-
-            {/* =========================
-                ADD SQL PROGRESS
-            ========================= */}
-
-            <div className="history-card">
-
-                <h2>
-                    Add SQL Progress
-                </h2>
-
-
-                <input
-                    type="text"
-                    placeholder="Topic (Joins, Subqueries...)"
-                    value={topic}
-                    onChange={(e) =>
-                        setTopic(e.target.value)
-                    }
-                />
-
-
-                <input
-                    type="number"
-                    placeholder="Queries Solved"
-                    value={sqlCount}
-                    onChange={(e) =>
-                        setSqlCount(e.target.value)
-                    }
-                />
-
-
-                <br />
-                <br />
-
-
-                <button onClick={saveSqlProgress}>
-                    Save SQL Progress
-                </button>
-
-            </div>
-
-
-            {/* =========================
-                SQL HISTORY
-            ========================= */}
-
-            <div className="history-card">
-
-                <h2>
-                    SQL History
-                </h2>
-
-                <table border="1">
-
-                    <thead>
-
-                        <tr>
-
-                            <th>
-                                ID
-                            </th>
-
-                            <th>
-                                Topic
-                            </th>
-
-                            <th>
-                                Queries
-                            </th>
-
-                            <th>
-                                Action
-                            </th>
-
-                        </tr>
-
-                    </thead>
-
-                    <tbody>
-
-                        {
-                            sqlList.map((item) => (
-
-                                <tr key={item.id}>
-
-                                    <td>
-                                        {item.id}
-                                    </td>
-
-                                    <td>
-                                        {item.topic}
-                                    </td>
-
-                                    <td>
-                                        {item.queryCount}
-                                    </td>
-
-                                    <td>
-
-                                        <button
-                                            onClick={() =>
-                                                deleteSqlProgress(
-                                                    item.id
-                                                )
-                                            }
-                                        >
-                                            Delete
-                                        </button>
-
-                                    </td>
-
-                                </tr>
-
-                            ))
-                        }
-
-                    </tbody>
-
-                </table>
-
-            </div>
-
-
-            {/* =========================
-                DSA HISTORY
-            ========================= */}
-
-            <div className="history-card">
-
-                <h2>
-                    DSA History
-                </h2>
-
-                <table border="1">
-
-                    <thead>
-
-                        <tr>
-
-                            <th>
-                                ID
-                            </th>
-
-                            <th>
-                                Easy
-                            </th>
-
-                            <th>
-                                Medium
-                            </th>
-
-                            <th>
-                                Hard
-                            </th>
-
-                            <th>
-                                Action
-                            </th>
-
-                        </tr>
-
-                    </thead>
-
-                    <tbody>
-
-                        {
-                            progressList.map((item) => (
-
-                                <tr key={item.id}>
-
-                                    <td>
-                                        {item.id}
-                                    </td>
-
-                                    <td>
-                                        {item.easy}
-                                    </td>
-
-                                    <td>
-                                        {item.medium}
-                                    </td>
-
-                                    <td>
-                                        {item.hard}
-                                    </td>
-
-                                    <td>
-
-                                        <div className="action-buttons">
-
-                                            <button
-                                                className="delete-btn"
-                                                onClick={() =>
-                                                    deleteProgress(
-                                                        item.id
-                                                    )
-                                                }
-                                            >
-                                                Delete
-                                            </button>
-
-
-                                            <button
-                                                className="edit-btn"
-                                                onClick={() => {
-
-                                                    setEasy(
-                                                        item.easy
-                                                    );
-
-                                                    setMedium(
-                                                        item.medium
-                                                    );
-
-                                                    setHard(
-                                                        item.hard
-                                                    );
-
-                                                    setEditId(
-                                                        item.id
-                                                    );
-
-                                                }}
-                                            >
-                                                Edit
-                                            </button>
-
+            )}
+
+            {/* 2-COLUMN DASHBOARD GRID */}
+            <div className="dashboard-grid">
+                {/* LEFT COLUMN */}
+                <div className="dashboard-col-left">
+                    {visibleSections.overview && (
+                        <section className="saas-card">
+                            <div className="card-head">
+                                <h2>Overview Performance</h2>
+                                <Link to="/stats" className="see-all-link">Analytics</Link>
+                            </div>
+
+                            <div className="overview-kpi-row">
+                                {/* Card 1: DSA Solved */}
+                                <div className="kpi-tile purple">
+                                    <div>
+                                        <div className="kpi-tile-top">
+                                            <div className="kpi-icon-badge purple">
+                                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                                    <polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" />
+                                                </svg>
+                                            </div>
+                                            <div>
+                                                <div className="kpi-label">Total DSA Solved</div>
+                                                <div className="kpi-value">{totalDsa}</div>
+                                            </div>
                                         </div>
+                                        <div className="kpi-trend">
+                                            ↑ {streak}d active streak
+                                        </div>
+                                    </div>
 
-                                    </td>
+                                    <div className="mini-bars" aria-hidden="true">
+                                        {dsaMiniBars.map((height, idx) => (
+                                            <div className="mini-bar-col" key={idx}>
+                                                <div className="mini-bar-pill purple" style={{ height: `${height}%` }} />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
 
-                                </tr>
+                                {/* Card 2: Task & Readiness Donut */}
+                                <div className="kpi-tile blue">
+                                    <div>
+                                        <div className="kpi-tile-top">
+                                            <div className="kpi-icon-badge coral">
+                                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" />
+                                                </svg>
+                                            </div>
+                                            <div>
+                                                <div className="kpi-label">Planner Tasks</div>
+                                                <div className="kpi-value">{tasksCompleted}/{tasksTotal}</div>
+                                            </div>
+                                        </div>
+                                        <div className="legend-dots">
+                                            <span><i className="legend-dot" style={{ background: "#06b6d4" }} />Done</span>
+                                            <span><i className="legend-dot" style={{ background: "#cbd5e1" }} />Pending</span>
+                                        </div>
+                                    </div>
 
-                            ))
-                        }
+                                    <div className="mini-donut-wrap">
+                                        <svg width="68" height="68" viewBox="0 0 68 68">
+                                            <circle cx="34" cy="34" r={donutRadius} fill="none" stroke="rgba(148,163,184,0.22)" strokeWidth="7" />
+                                            <circle
+                                                cx="34"
+                                                cy="34"
+                                                r={donutRadius}
+                                                fill="none"
+                                                stroke="#06b6d4"
+                                                strokeWidth="7"
+                                                strokeLinecap="round"
+                                                strokeDasharray={donutCirc}
+                                                strokeDashoffset={donutOffset}
+                                                transform="rotate(-90 34 34)"
+                                            />
+                                        </svg>
+                                        <span className="mini-donut-text">{taskPct}%</span>
+                                    </div>
+                                </div>
 
-                    </tbody>
+                                {/* Card 3: SQL & Revisions */}
+                                <div className="kpi-tile amber">
+                                    <div>
+                                        <div className="kpi-tile-top">
+                                            <div className="kpi-icon-badge amber">
+                                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                                    <ellipse cx="12" cy="5" rx="9" ry="3" />
+                                                    <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+                                                    <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+                                                </svg>
+                                            </div>
+                                            <div>
+                                                <div className="kpi-label">SQL &amp; Revisions</div>
+                                                <div className="kpi-value">{totalSql + totalRevisions}</div>
+                                            </div>
+                                        </div>
+                                        <div className="kpi-trend">
+                                            {totalSql} SQL · {totalRevisions} Revised
+                                        </div>
+                                    </div>
 
-                </table>
+                                    <div className="mini-bars" aria-hidden="true">
+                                        {sqlMiniBars.map((height, idx) => (
+                                            <div className="mini-bar-col" key={idx}>
+                                                <div className="mini-bar-pill amber" style={{ height: `${height}%` }} />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    )}
 
+                    {visibleSections.report && (
+                        <section className="saas-card">
+                            <div className="card-head">
+                                <div>
+                                    <h2>Preparation Report</h2>
+                                    <p className="card-sub">7-day progress across DSA, SQL, and Revision topics</p>
+                                </div>
+                                <Link to="/stats" className="see-all-link">Details</Link>
+                            </div>
+
+                            <PreparationReportChart trend={trend} />
+
+                            <div className="report-summary-strip">
+                                <div className="report-stat-cell">
+                                    <span>DSA Breakdown</span>
+                                    <div className="report-stat-main">
+                                        <strong>{totalDsa}</strong>
+                                        <span className="trend-pill purple">{totalEasy}E · {totalMedium}M · {totalHard}H</span>
+                                    </div>
+                                    <small>Across {progressList.length} logged sessions</small>
+                                </div>
+
+                                <div className="report-stat-cell">
+                                    <span>SQL &amp; Revision</span>
+                                    <div className="report-stat-main">
+                                        <strong>{totalSql + totalRevisions}</strong>
+                                        <span className="trend-pill up">+{totalRevisions} topics</span>
+                                    </div>
+                                    <small>{totalSql} SQL queries practiced</small>
+                                </div>
+
+                                <div className="report-stat-cell">
+                                    <span>Readiness Score</span>
+                                    <div className="report-stat-main">
+                                        <strong>{readinessScore}%</strong>
+                                        <span className="trend-pill up">
+                                            {readinessScore >= 80 ? "Ready" : readinessScore >= 40 ? "Growing" : "Starting"}
+                                        </span>
+                                    </div>
+                                    <small>{summary?.bookmarksTotal ?? 0} bookmarks · {summary?.contestsTotal ?? 0} contests</small>
+                                </div>
+                            </div>
+                        </section>
+                    )}
+                </div>
+
+                {/* RIGHT COLUMN */}
+                <div className="dashboard-col-right">
+                    {visibleSections.companies && (
+                        <section className="saas-card">
+                            <div className="card-head">
+                                <h2>Target Companies</h2>
+                                <Link to="/companies" className="see-all-link">See All</Link>
+                            </div>
+
+                            {loading ? (
+                                <p className="card-sub">Loading companies...</p>
+                            ) : companies.length === 0 ? (
+                                <p className="card-sub">No companies seeded yet.</p>
+                            ) : (
+                                <div className="company-mini-list">
+                                    {companies.slice(0, 7).map((comp, idx) => (
+                                        <Link key={comp.id} to={`/company/${comp.id}`} className="company-mini-row">
+                                            <div className="company-mini-left">
+                                                <div
+                                                    className="avatar-circle"
+                                                    style={{ background: AVATAR_COLORS[idx % AVATAR_COLORS.length] }}
+                                                >
+                                                    {comp.companyName?.slice(0, 2).toUpperCase()}
+                                                </div>
+                                                <div className="company-mini-info">
+                                                    <strong>{comp.companyName}</strong>
+                                                    <span>{comp.batch || comp.category || "Placement Drive"}</span>
+                                                </div>
+                                            </div>
+                                            <div className="company-mini-right">
+                                                <span>{comp.ctc ? comp.ctc.split(";")[0].slice(0, 14) : "View"}</span>
+                                                <span style={{ color: "var(--muted)" }}>›</span>
+                                            </div>
+                                        </Link>
+                                    ))}
+                                </div>
+                            )}
+                        </section>
+                    )}
+
+                    {visibleSections.activities && (
+                        <section className="saas-card">
+                            <div className="card-head">
+                                <div>
+                                    <h2>Recent Activities</h2>
+                                    <p className="card-sub">{filteredActivities.length} tracked updates</p>
+                                </div>
+                                <Link to="/planner" className="see-all-link">See All</Link>
+                            </div>
+
+                            <div className="segmented-tabs">
+                                <button
+                                    type="button"
+                                    className={`segmented-tab ${activityTab === "ALL" ? "active" : ""}`}
+                                    onClick={() => setActivityTab("ALL")}
+                                >
+                                    All
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`segmented-tab ${activityTab === "DSA_SQL" ? "active" : ""}`}
+                                    onClick={() => setActivityTab("DSA_SQL")}
+                                >
+                                    DSA &amp; SQL
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`segmented-tab ${activityTab === "TASKS_CONTESTS" ? "active" : ""}`}
+                                    onClick={() => setActivityTab("TASKS_CONTESTS")}
+                                >
+                                    Tasks &amp; Contests
+                                </button>
+                            </div>
+
+                            {filteredActivities.length === 0 ? (
+                                <div className="empty-state" style={{ padding: "24px 10px" }}>
+                                    No activity yet. Click <strong>+ Add New</strong> to log your first session!
+                                </div>
+                            ) : (
+                                <div className="activity-list">
+                                    {filteredActivities.slice(0, 5).map((act) => (
+                                        <div className="activity-row" key={act.id}>
+                                            <div className="activity-left">
+                                                <div className={`activity-badge ${act.type}`}>
+                                                    {act.type === "DSA" ? "</>" : act.type === "SQL" ? "DB" : act.type === "REVISION" ? "R" : act.type === "CONTEST" ? "★" : "✓"}
+                                                </div>
+                                                <div className="activity-text">
+                                                    <strong>{act.title}</strong>
+                                                    <span>{act.subtitle}</span>
+                                                </div>
+                                            </div>
+                                            <span className="activity-date">{act.date}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </section>
+                    )}
+                </div>
             </div>
 
+            {/* BOTTOM FULL-WIDTH PREPARATION LOG TABLE */}
+            {visibleSections.logs && (
+                <section className="saas-card" style={{ marginTop: "20px" }}>
+                    <div className="table-toolbar">
+                        <div>
+                            <h2 style={{ margin: 0, fontSize: "16px", fontWeight: 700 }}>Preparation Log</h2>
+                            <p className="card-sub">Manage your DSA sessions, SQL queries, and revised topics</p>
+                        </div>
 
-            {/* =========================
-                COMPANY PROGRESS
-            ========================= */}
+                        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                            <label className="search-input-box">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+                                </svg>
+                                <input
+                                    ref={searchInputRef}
+                                    type="text"
+                                    placeholder="Search logs..."
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                />
+                            </label>
 
-            <div className="history-card">
+                            <div className="filter-pills">
+                                {[
+                                    { key: "ALL", label: "All" },
+                                    { key: "DSA", label: "DSA" },
+                                    { key: "SQL", label: "SQL" },
+                                    { key: "REVISION", label: "Revisions" },
+                                ].map((f) => (
+                                    <button
+                                        key={f.key}
+                                        type="button"
+                                        className={`filter-pill ${logFilter === f.key ? "active" : ""}`}
+                                        onClick={() => setLogFilter(f.key)}
+                                    >
+                                        {f.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
 
-                <h2>
-                    🏢 Company Progress Tracker
-                </h2>
-
-                <table>
-
-                    <thead>
-
-                        <tr>
-
-                            <th>
-                                Company
-                            </th>
-
-                            <th>
-                                Profile
-                            </th>
-
-                            <th>
-                                Interview
-                            </th>
-
-                            <th>
-                                Coding
-                            </th>
-
-                        </tr>
-
-                    </thead>
-
-                    <tbody>
-
-                        {
-                            companyProgress.map(
-                                (item, index) => (
-
-                                    <tr key={index}>
-
-                                        <td>
-                                            {item.company}
-                                        </td>
-
-                                        <td>
-                                            {
-                                                item.companyRead
-                                                    ? "✅"
-                                                    : "❌"
-                                            }
-                                        </td>
-
-                                        <td>
-                                            {
-                                                item.interviewDone
-                                                    ? "✅"
-                                                    : "❌"
-                                            }
-                                        </td>
-
-                                        <td>
-                                            {
-                                                item.codingDone
-                                                    ? "✅"
-                                                    : "❌"
-                                            }
-                                        </td>
-
+                    {unifiedLogs.length === 0 ? (
+                        <div className="empty-state">
+                            No matching preparation logs yet. Use <strong>+ Add New</strong> above to record DSA, SQL, or Revision progress.
+                        </div>
+                    ) : (
+                        <div className="table-scroll">
+                            <table className="saas-table">
+                                <thead>
+                                    <tr>
+                                        <th>Topic / Session</th>
+                                        <th>Logged Date</th>
+                                        <th>Category</th>
+                                        <th>Count</th>
+                                        <th>Status</th>
+                                        <th>Actions</th>
                                     </tr>
+                                </thead>
+                                <tbody>
+                                    {unifiedLogs.slice(0, 12).map((row) => (
+                                        <tr key={row.uid}>
+                                            <td style={{ fontWeight: 700, color: "var(--ink)" }}>{row.title}</td>
+                                            <td>{row.date}</td>
+                                            <td>
+                                                <span className={`status-badge ${row.category === "DSA" ? "purple" : row.category === "SQL" ? "blue" : "amber"}`}>
+                                                    {row.category}
+                                                </span>
+                                            </td>
+                                            <td>{row.count} {row.unit}</td>
+                                            <td>
+                                                <span className="status-badge green">{row.status}</span>
+                                            </td>
+                                            <td>
+                                                <div style={{ display: "flex", gap: "8px" }}>
+                                                    {row.category === "DSA" && (
+                                                        <button
+                                                            type="button"
+                                                            className="btn-edit-soft"
+                                                            onClick={() => handleEditDsa(row.raw)}
+                                                        >
+                                                            Edit
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        className="btn-danger-soft"
+                                                        onClick={() => handleDeleteLog(row)}
+                                                    >
+                                                        Delete
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </section>
+            )}
 
-                                )
-                            )
-                        }
+            {/* QUICK ADD / EDIT MODAL */}
+            {modalOpen && (
+                <div className="modal-overlay" onClick={() => setModalOpen(false)}>
+                    <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                        <div className="modal-header">
+                            <h2>{editDsaId ? "Edit DSA Progress" : "Add New Entry"}</h2>
+                            <button type="button" className="icon-btn-subtle" onClick={() => setModalOpen(false)}>✕</button>
+                        </div>
 
-                    </tbody>
+                        {!editDsaId && (
+                            <div className="modal-tabs">
+                                {["DSA", "SQL", "REVISION", "TASK"].map((tab) => (
+                                    <button
+                                        key={tab}
+                                        type="button"
+                                        className={`segmented-tab ${modalTab === tab ? "active" : ""}`}
+                                        onClick={() => setModalTab(tab)}
+                                    >
+                                        {tab === "REVISION" ? "Revision" : tab === "TASK" ? "Task" : tab}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
 
-                </table>
+                        <form className="modal-form" onSubmit={handleModalSubmit}>
+                            {modalTab === "DSA" && (
+                                <>
+                                    <div className="field-group">
+                                        <label>Easy Questions</label>
+                                        <input className="saas-input" type="number" min="0" value={easy} onChange={(e) => setEasy(e.target.value)} />
+                                    </div>
+                                    <div className="field-group">
+                                        <label>Medium Questions</label>
+                                        <input className="saas-input" type="number" min="0" value={medium} onChange={(e) => setMedium(e.target.value)} />
+                                    </div>
+                                    <div className="field-group">
+                                        <label>Hard Questions</label>
+                                        <input className="saas-input" type="number" min="0" value={hard} onChange={(e) => setHard(e.target.value)} />
+                                    </div>
+                                </>
+                            )}
 
-            </div>
+                            {modalTab === "SQL" && (
+                                <>
+                                    <div className="field-group">
+                                        <label>SQL Topic</label>
+                                        <input
+                                            className="saas-input"
+                                            type="text"
+                                            placeholder="e.g., Window Functions, Joins"
+                                            value={sqlTopic}
+                                            onChange={(e) => setSqlTopic(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="field-group">
+                                        <label>Queries Solved</label>
+                                        <input
+                                            className="saas-input"
+                                            type="number"
+                                            min="1"
+                                            value={sqlCount}
+                                            onChange={(e) => setSqlCount(e.target.value)}
+                                        />
+                                    </div>
+                                </>
+                            )}
 
+                            {modalTab === "REVISION" && (
+                                <>
+                                    <div className="field-group">
+                                        <label>Subject</label>
+                                        <input
+                                            className="saas-input"
+                                            type="text"
+                                            placeholder="e.g., DBMS, OS, OOPs"
+                                            value={revSubject}
+                                            onChange={(e) => setRevSubject(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="field-group">
+                                        <label>Topic</label>
+                                        <input
+                                            className="saas-input"
+                                            type="text"
+                                            placeholder="e.g., Normalization, Deadlocks"
+                                            value={revTopic}
+                                            onChange={(e) => setRevTopic(e.target.value)}
+                                        />
+                                    </div>
+                                </>
+                            )}
+
+                            {modalTab === "TASK" && (
+                                <div className="field-group">
+                                    <label>Task Description</label>
+                                    <input
+                                        className="saas-input"
+                                        type="text"
+                                        placeholder="e.g., Solve 3 Dynamic Programming problems"
+                                        value={taskText}
+                                        onChange={(e) => setTaskText(e.target.value)}
+                                    />
+                                </div>
+                            )}
+
+                            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "8px" }}>
+                                <button type="button" className="btn-outline" onClick={() => setModalOpen(false)}>Cancel</button>
+                                <button type="submit" className="btn-primary" disabled={saving}>
+                                    {saving ? "Saving..." : editDsaId ? "Update DSA" : "Save Entry"}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
-
     );
 }
 

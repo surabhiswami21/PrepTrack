@@ -5,78 +5,153 @@ function CodingHub() {
     const [companies, setCompanies] = useState([]);
     const [companyId, setCompanyId] = useState("");
     const [questions, setQuestions] = useState([]);
+    const [bookmarks, setBookmarks] = useState([]);
     const [search, setSearch] = useState("");
     const [difficulty, setDifficulty] = useState("");
     const [loading, setLoading] = useState(true);
     const [companiesLoading, setCompaniesLoading] = useState(true);
     const [error, setError] = useState("");
+    const [openAnswers, setOpenAnswers] = useState({});
 
     useEffect(() => {
-        api.get("/api/company-preparation/companies")
-            .then(({ data }) => {
-                setCompanies(data);
-                if (data.length > 0) setCompanyId(String(data[0].id));
+        Promise.all([
+            api.get("/api/company-preparation/companies"),
+            api.get("/api/bookmarks/all"),
+        ])
+            .then(([compRes, bmRes]) => {
+                const comps = compRes.data || [];
+                setCompanies(comps);
+                if (comps.length > 0) setCompanyId(String(comps[0].id));
+                setBookmarks(bmRes.data || []);
             })
-            .catch((error) => setError(getApiErrorMessage(error, "Unable to load companies.")))
+            .catch((err) => setError(getApiErrorMessage(err, "Unable to load coding preparation.")))
             .finally(() => setCompaniesLoading(false));
     }, []);
 
     useEffect(() => {
         if (!companyId) {
-            void Promise.resolve().then(() => setLoading(false));
-            return;
+            const t = setTimeout(() => setLoading(false), 0);
+            return () => clearTimeout(t);
         }
-        void Promise.resolve().then(() => setLoading(true));
-        const params = new URLSearchParams({ companyId, section: "CODING" });
-        if (search.trim()) params.set("search", search.trim());
-        if (difficulty) params.set("difficulty", difficulty);
-        api.get(`/api/company-preparation/questions?${params}`)
-            .then(({ data }) => setQuestions(data))
-            .catch((error) => setError(getApiErrorMessage(error, "Unable to load coding preparation.")))
-            .finally(() => setLoading(false));
+        const timer = setTimeout(() => {
+            setLoading(true);
+            setError("");
+            const params = new URLSearchParams({ companyId, section: "CODING" });
+            if (search.trim()) params.set("search", search.trim());
+            if (difficulty) params.set("difficulty", difficulty);
+
+            api.get(`/api/company-preparation/questions?${params}`)
+                .then(({ data }) => setQuestions(data || []))
+                .catch((err) => setError(getApiErrorMessage(err, "Unable to load coding questions.")))
+                .finally(() => setLoading(false));
+        }, 200);
+
+        return () => clearTimeout(timer);
     }, [companyId, search, difficulty]);
 
+    const findBookmark = (questionText) =>
+        bookmarks.find((b) => b.question?.toLowerCase() === questionText.trim().toLowerCase());
+
+    const toggleBookmark = async (questionText) => {
+        try {
+            const existing = findBookmark(questionText);
+            if (existing) {
+                await api.delete(`/api/bookmarks/delete/${existing.id}`);
+                setBookmarks((prev) => prev.filter((b) => b.id !== existing.id));
+            } else {
+                const { data } = await api.post("/api/bookmarks/save", { question: questionText });
+                setBookmarks((prev) => [...prev, data]);
+            }
+        } catch (err) {
+            setError(getApiErrorMessage(err, "Unable to update bookmark."));
+        }
+    };
+
     return (
-
-        <div className="container">
-
-            <h1>Previous Year Coding Questions</h1>
-
-            <select value={companyId} onChange={(event) => setCompanyId(event.target.value)}>
-                <option value="">Select company</option>
-                {companies.map((company) => <option key={company.id} value={company.id}>{company.companyName}</option>)}
-            </select>
-            <input placeholder="Search subject, topic, or question" value={search} onChange={(event) => setSearch(event.target.value)} />
-            <select value={difficulty} onChange={(event) => setDifficulty(event.target.value)}>
-                <option value="">All difficulties</option>
-                <option value="Easy">Easy</option>
-                <option value="Medium">Medium</option>
-                <option value="Hard">Hard</option>
-            </select>
-
-            {error && <p role="alert">{error}</p>}
-            {companiesLoading && <p>Loading companies...</p>}
-            {!companiesLoading && !error && companies.length === 0 && <p>No companies available yet.</p>}
-            {loading && companyId && <p>Loading coding preparation...</p>}
-            {!loading && !error && companyId && questions.length === 0 && <p>No coding preparation found.</p>}
-
-            {questions.map((item) => (
-
-                <div
-                    key={item.id}
-                    className="card"
-                >
-
-                    <h2>{item.question.topic.subject.name} → {item.question.topic.name}</h2>
-                    <p>{item.question.questionText}</p>
-                    <small>{item.question.difficulty} · {item.sourceType}</small>
-
+        <div className="page-shell">
+            <header className="topbar">
+                <div className="topbar-title">
+                    <h1>Coding Hub</h1>
+                    <p>Practice company-wise coding problems and bookmark key questions.</p>
                 </div>
+            </header>
 
-            ))}
+            <section className="saas-card" style={{ marginBottom: "20px" }}>
+                <div className="form-grid">
+                    <select className="saas-select" value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
+                        <option value="">Select company</option>
+                        {companies.map((c) => <option key={c.id} value={c.id}>{c.companyName}</option>)}
+                    </select>
+                    <input
+                        className="saas-input"
+                        style={{ flex: 1, minWidth: "220px" }}
+                        placeholder="Search subject, topic, or question..."
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                    />
+                    <select className="saas-select" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
+                        <option value="">All difficulties</option>
+                        <option value="Easy">Easy</option>
+                        <option value="Medium">Medium</option>
+                        <option value="Hard">Hard</option>
+                    </select>
+                </div>
+            </section>
 
+            {error && <div className="alert-banner error" role="alert"><span>{error}</span></div>}
+            {(companiesLoading || loading) && <p className="card-sub">Loading coding questions...</p>}
+
+            {!companiesLoading && !loading && !error && questions.length === 0 && (
+                <div className="saas-card empty-state">No coding questions found for the selected filter.</div>
+            )}
+
+            <div className="cards-grid-3">
+                {questions.map((item) => {
+                    const text = item.question.questionText;
+                    const saved = Boolean(findBookmark(text));
+                    const diff = item.question.difficulty || "Medium";
+                    return (
+                        <div key={item.id} className="module-card">
+                            <div>
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", gap: "8px" }}>
+                                    <span className="status-badge purple">{item.question.topic?.subject?.name}</span>
+                                    <span className={`status-badge ${diff === "Easy" ? "green" : diff === "Hard" ? "rose" : "amber"}`}>
+                                        {diff}
+                                    </span>
+                                </div>
+                                <h3>{item.question.topic?.name}</h3>
+                                <p style={{ marginTop: "8px", color: "var(--ink-secondary)" }}>{text}</p>
+                                {item.question.answer && openAnswers[item.id] && (
+                                    <div style={{ marginTop: "10px", padding: "10px 12px", borderRadius: "10px", background: "var(--bg-soft)", border: "1px solid var(--border)", fontSize: "12.5px", color: "var(--ink)" }}>
+                                        <strong>Approach:</strong> {item.question.answer}
+                                    </div>
+                                )}
+                            </div>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "10px", borderTop: "1px solid var(--border)", gap: "8px" }}>
+                                {item.question.answer ? (
+                                    <button
+                                        type="button"
+                                        className="btn-edit-soft"
+                                        onClick={() => setOpenAnswers((p) => ({ ...p, [item.id]: !p[item.id] }))}
+                                    >
+                                        {openAnswers[item.id] ? "Hide Approach" : "View Approach"}
+                                    </button>
+                                ) : (
+                                    <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>{item.sourceType}</span>
+                                )}
+                                <button
+                                    type="button"
+                                    className={`bookmark-btn ${saved ? "saved" : ""}`}
+                                    onClick={() => toggleBookmark(text)}
+                                >
+                                    {saved ? "★ Bookmarked" : "☆ Bookmark"}
+                                </button>
+                            </div>
+                        </div>
+                    );
+                })}
+            </div>
         </div>
-
     );
 }
 
